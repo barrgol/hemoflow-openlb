@@ -20,7 +20,7 @@ The list utilizes the [MoSCoW method](https://en.wikipedia.org/wiki/MoSCoW_metho
 
 **I/O data:**
 
-- [ ] The user must be able to specify **geometry & inlet/outlet** input file(s) that will define the simulation domain (currently separate `.h5` geometry flag and `.npz` openings data)
+- [x] The user must be able to specify **geometry & inlet/outlet** input file(s) that will define the simulation domain (currently separate `.h5` geometry flag and `.npz` openings data)
 
 - [ ] The program must be able to save result at the **final simulation step** as output snapshot
 
@@ -28,7 +28,7 @@ The list utilizes the [MoSCoW method](https://en.wikipedia.org/wiki/MoSCoW_metho
 
 **Simulation parameters:**
 
-- [ ] The user must be able to specify **(Inlet) Reynolds number** $\text{Re}$, **(Inlet) Average Velocity** $\text{u}_{\text{avg}}$, **Lattice Relaxation Time** $\tau_{\text{LB}}$, **Kinematic Viscosity** $\eta$ and **Fluid Density** $\rho$ as simulation parameters
+- [x] The user must be able to specify **(Inlet) Reynolds number** $\text{Re}$, **(Inlet) Average Velocity** $\text{u}_{\text{avg}}$, **Lattice Relaxation Time** $\tau_{\text{LB}}$, **Kinematic Viscosity** $\eta$ and **Fluid Density** $\rho$ as simulation parameters
 
 - [ ] The user must be able to specify **intended simulation length** $T_{sim}$ (in seconds)
 
@@ -42,7 +42,7 @@ The list utilizes the [MoSCoW method](https://en.wikipedia.org/wiki/MoSCoW_metho
 
 **Simulation dynamics:**
 
-- [ ] The program must (be able to) **exclude empty nodes** from active simulation domain
+- [x] The program must (be able to) **exclude empty nodes** from active simulation domain
 
 - [ ] The program must (be able to) **impose bounce-back boundaries** on wall nodes
 
@@ -52,9 +52,9 @@ The list utilizes the [MoSCoW method](https://en.wikipedia.org/wiki/MoSCoW_metho
 
 **Logging:**
 
-- [ ] The program must log the **basic simulation parameters** before the simulation starts (**grid dimensions** $N_{X}, N_{Y}, N_{Z}$, **lattice step** $\Delta x$, **time step** $\Delta t$, **relaxation frequency** $\omega$, **Average Lattice Velocity** $\text{u}_{\text{avg LB}}$, **(Inlet) Reynolds number** $\text{Re}$, **(Inlet) Average Velocity** $\text{u}_{\text{avg}}$)
+- [x] The program must log the **basic simulation parameters** before the simulation starts (**grid dimensions** $N_{X}, N_{Y}, N_{Z}$, **lattice step** $\Delta x$, **time step** $\Delta t$, **relaxation frequency** $\omega$, **Average Lattice Velocity** $\text{u}_{\text{avg LB}}$, **(Inlet) Reynolds number** $\text{Re}$, **(Inlet) Average Velocity** $\text{u}_{\text{avg}}$)
 
-- [ ] The program must log **basic, descriptive message** at each major step (e.g. "Initializing lattice...", "Defining wall dynamics...", "Reading the openings..." etc.)
+- [x] The program must log **basic, descriptive message** at each major step (e.g. "Initializing lattice...", "Defining wall dynamics...", "Reading the openings..." etc.)
 
 - [ ] The program must log **change in energy** $\Delta E$ and **execution time** $T_{exec}$ at user-specified stat intervals
 
@@ -62,7 +62,7 @@ The list utilizes the [MoSCoW method](https://en.wikipedia.org/wiki/MoSCoW_metho
 
 **CPU/GPU-execution support:**
 
-- [ ] The program must support **single-threaded CPU** execution
+- [x] The program must support **single-threaded CPU** execution
 
 - [ ] The program must support **single-GPU parallel** execution
 

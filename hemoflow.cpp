@@ -66,7 +66,7 @@ void prepareGeometry(MyCase& myCase)
   auto& geometry = myCase.getGeometry();
   auto& parameters = myCase.getParameters();
 
-  const T dx = parameters.get<parameters::PHYS_CHAR_LENGTH>() / parameters.get<parameters::RESOLUTION>();
+  const T dx = parameters.get<parameters::PHYS_DELTA_X>();
   auto stlI = myCase.getMesh().getIndicator(parameters.get<parameters::STL_PATH>());
   IndicatorLayer3D<T> indicator(*stlI, dx);
 
@@ -75,22 +75,29 @@ void prepareGeometry(MyCase& myCase)
 
   geometry.clean();
 
-  // Set material number for inflow
-  IndicatorCircle3D<T> inflow(  0.218125,0.249987,0.0234818, 0., 1.,0., 0.0112342 );
-  IndicatorCylinder3D<T> layerInflow( inflow, 2.* dx);
-  geometry.rename( 2,3,1,layerInflow );
+  /**
+  Set material number=3 for the inlet.
+  TODO: Replace manually-passed coordinates with values calculated by the preprocessor.
+  */
+  // IndicatorCircle3D<T> inflow(  0.218125,0.249987,0.0234818, 0., 1.,0., 0.0112342 );
+  // IndicatorCylinder3D<T> layerInflow( inflow, 2.* dx);
+  // geometry.rename( 2,3,1,layerInflow );
 
-  // Set material number for outflow0
-  //IndicatorCircle3D<T> outflow0(0.2053696,0.0900099,0.0346537,  2.5522,5.0294,-1.5237, 0.0054686 );
-  IndicatorCircle3D<T> outflow0( 0.2053696,0.0900099,0.0346537, 0.,-1.,0., 0.0054686 );
-  IndicatorCylinder3D<T> layerOutflow0( outflow0, 2.*dx );
-  geometry.rename( 2,4,1,layerOutflow0 );
+  /**
+  Set material number=4 for the 1st outlet.
+  TODO: Replace manually-passed coordinates with values calculated by the preprocessor.
+  */
+  // IndicatorCircle3D<T> outflow0( 0.2053696,0.0900099,0.0346537, 0.,-1.,0., 0.0054686 );
+  // IndicatorCylinder3D<T> layerOutflow0( outflow0, 2.*dx );
+  // geometry.rename( 2,4,1,layerOutflow0 );
 
-  // Set material number for outflow1
-  //IndicatorCircle3D<T> outflow1(0.2388403,0.0900099,0.0343228, -1.5129,5.1039,-2.8431, 0.0058006 );
-  IndicatorCircle3D<T> outflow1( 0.2388403,0.0900099,0.0343228, 0.,-1.,0., 0.0058006 );
-  IndicatorCylinder3D<T> layerOutflow1( outflow1, 2.*dx );
-  geometry.rename( 2,5,1,layerOutflow1 );
+  /**
+  Set material number=5 for the 2nd outlet.
+  TODO: Replace manually-passed coordinates with values calculated by the preprocessor.
+  */
+  // IndicatorCircle3D<T> outflow1( 0.2388403,0.0900099,0.0343228, 0.,-1.,0., 0.0058006 );
+  // IndicatorCylinder3D<T> layerOutflow1( outflow1, 2.*dx );
+  // geometry.rename( 2,5,1,layerOutflow1 );
 
   // Removes all not needed boundary voxels outside the surface
   geometry.clean();
@@ -117,24 +124,28 @@ void prepareLattice(MyCase& myCase)
 
   auto& lattice = myCase.getLattice(NavierStokes{});
 
-  const T physDeltaX = parameters.get<parameters::PHYS_CHAR_LENGTH>() / parameters.get<parameters::RESOLUTION>();
-  const T physDeltaT = parameters.get<parameters::PHYS_CHAR_LENGTH>() / (parameters.get<parameters::TIME_RESOLUTION>() * parameters.get<parameters::RESOLUTION>());
-  const T physLength = parameters.get<parameters::PHYS_CHAR_LENGTH>();
-  const T physCharVelocity = parameters.get<parameters::PHYS_CHAR_VELOCITY>();
-  const T physCharViscosity = parameters.get<parameters::PHYS_CHAR_VISCOSITY>();
-  const T physCharDensity = parameters.get<parameters::PHYS_CHAR_DENSITY>();
-  const bool bouzidiOn = parameters.get<parameters::BOUZIDI_ENABLED>();
+  const T physDeltaX = parameters.get<parameters::PHYS_DELTA_X>();
+  const T charPhysLength = parameters.get<parameters::PHYS_CHAR_LENGTH>();
+  const T physViscosity = parameters.get<parameters::PHYS_CHAR_VISCOSITY>();
+  const T physDensity = parameters.get<parameters::PHYS_CHAR_DENSITY>();
+  
+  const T ReInlet = parameters.get<parameters::REYNOLDS>();
+  const T charPhysVelocity = ReInlet * physViscosity / charPhysLength;
 
-  myCase.getLattice(NavierStokes{}).setUnitConverter(
+  const T charLatticeVelocity = parameters.get<parameters::LATTICE_CHAR_VELOCITY>();
+  const T physDeltaT = charLatticeVelocity / charPhysVelocity * physDeltaX;
+
+  lattice.setUnitConverter(
     physDeltaX,        // physDeltaX: spacing between two lattice cells in [m]
     physDeltaT,        // physDeltaT: time step in [s]
-    physLength,        // charPhysLength: reference length of simulation geometry in [m]
-    physCharVelocity,  // charPhysVelocity: highest expected velocity during simulation in [m/s]
-    physCharViscosity, // physViscosity: physical kinematic viscosity in [m^2/s]
-    physCharDensity    // physDensity: physical density [kg/m^3]
+    charPhysLength,    // charPhysLength: reference length of simulation geometry in [m]
+    charPhysVelocity,  // charPhysVelocity: highest expected velocity during simulation in [m/s]
+    physViscosity,     // physViscosity: physical kinematic viscosity in [m^2/s]
+    physDensity        // physDensity: physical density [kg/m^3]
   );
+
   lattice.getUnitConverter().print();
-  lattice.getUnitConverter().write("aorta3d");
+  lattice.getUnitConverter().write("hemoflow");
 
   util::Timer<T> timer1( lattice.getUnitConverter().getLatticeTime(parameters.get<parameters::MAX_PHYS_T>()), geometry.getStatistics().getNvoxel() );
   timer1.start();
@@ -144,7 +155,7 @@ void prepareLattice(MyCase& myCase)
   // material=1 --> bulk dynamics
   dynamics::set<BulkDynamics>(lattice, geometry.getMaterialIndicator({1}));
 
-  if ( bouzidiOn ) {
+  if (parameters.get<parameters::BOUZIDI_ENABLED>()) {
     // material=2 --> no dynamics + bouzidi zero velocity
     setBouzidiBoundary<T,DESCRIPTOR>(lattice, geometry, 2, *stlI);
     // material=3 --> no dynamics + bouzidi velocity (inflow)
@@ -367,25 +378,48 @@ int main( int argc, char* argv[] )
   /// === Step 2: Set Parameters ===
   MyCase::ParametersD myCaseParameters;
   {
+    /**
+     * =============================
+     * |Meshing-related parameters.|
+     * =============================
+     * NOTE: OpenLB *really* does want to handle voxelization step itself, so we have to try to make it work.
+     * 
+     * TODO: Verify this works by looking at grid dimensions and possibly comparing voxelized values with an external script.
+     */
     using namespace olb::parameters;
-    myCaseParameters.set<STL_PATH>("data/aorta3d.stl");
-    myCaseParameters.set<STL_SCALING>(0.001);
-    myCaseParameters.set<STL_RAY_MODE>(RayMode::FastRayZ);
+    myCaseParameters.set<STL_PATH>("data/fontan_mesh_open_clipped.stl");
+    myCaseParameters.set<STL_SCALING>(0.001);                 // 0.001 means STL is "defined" in milimeters. Can be checked by opening .stl in Paraview and looking at value bounds. 
+    myCaseParameters.set<STL_RAY_MODE>(RayMode::Robust);      // RayMode::Roubst = 2. Slower but more stable option, recommended for complex geometries. 
     myCaseParameters.set<DECOMPOSITION_STRATEGY>("volume");
     myCaseParameters.set<DECOMPOSITION_MULTIPLIER>(3);
 
-    myCaseParameters.set<RESOLUTION         >(40);
-    myCaseParameters.set<TIME_RESOLUTION    >(20);
-    myCaseParameters.set<PHYS_CHAR_LENGTH   >(0.02246); // reference length of simulation geometry in m
-    myCaseParameters.set<PHYS_CHAR_VELOCITY >(0.45);
-    myCaseParameters.set<PHYS_CHAR_VISCOSITY>(0.003/1055.);
-    myCaseParameters.set<PHYS_CHAR_DENSITY  >(1055);
-    myCaseParameters.set<MAX_PHYS_T         >(2.); // max. simulation time in s, SI unit
+    /**
+     * ========================
+     * |Simulation parameters.|
+     * ========================
+     * NOTE: In previous implementation, TAU_LB from config.xml was actually not used at all.
+     * 
+     * NOTE: Parameters were calculated in calcSimulationParamters() method based on the physical diameter of the SVC.
+     * This will be our characteristic physical length (PHYS_CHAR_LENGTH).
+     * Current value (0.01386) was calculated in the same way as previously, based on opening data from *ops.npz file.
+     * 
+     * NOTE: OpenLB's resolution is NOT the same as "resolution" defined in Keyuan's paper.
+     * 
+     * TODO: To comply with previous implementation, PHYS_CHAR_LENGTH and PHYS_DELTA_X should be read from input files.
+     * 
+    */
+    myCaseParameters.set<PHYS_CHAR_LENGTH     >(0.01386);         // reference length of simulation geometry in [m] (in this case set to diameter of SVC)
+    myCaseParameters.set<PHYS_DELTA_X         >(0.0005505);       // lattice step size in [m], defines how finely-voxelized the .stl geometry will be
+
+    myCaseParameters.set<PHYS_CHAR_VISCOSITY  >(3.27e-6);         // previously kinematicViscosity passed through config.xml
+    myCaseParameters.set<PHYS_CHAR_DENSITY    >(1055);            // previously fluidDensity passed through config.xml
+    myCaseParameters.set<LATTICE_CHAR_VELOCITY>(0.05);            // previously U_AVG_LB passed through config.xml
+    myCaseParameters.set<REYNOLDS             >(600);             // Reynolds' number on the inlet, previously Re passed through config.xml
+
+    myCaseParameters.set<MAX_PHYS_T           >(1.4);             // Max. simulation time in [s]
+    
+    // Leftover from template example, left for now but possibly could be deleted later.
     myCaseParameters.set<BOUZIDI_ENABLED    >(true);
-    myCaseParameters.set<PHYS_DELTA_X>([&] {
-      return myCaseParameters.get<parameters::PHYS_CHAR_LENGTH>()
-           / myCaseParameters.get<parameters::RESOLUTION>();
-    });
   }
   myCaseParameters.fromCLI(argc, argv);
 
@@ -396,13 +430,19 @@ int main( int argc, char* argv[] )
   /// === Step 5: Prepare Geometry ===
   prepareGeometry(myCase);
 
+  auto& superGeometry = myCase.getGeometry();
+  auto& cuboids = superGeometry.getCuboidDecomposition();
+  auto extent = cuboids.getMotherCuboid().getExtent();
+
+  clout << "Grid size [LU]: " << extent[0] << " x " << extent[1] << " x " << extent[2]
+        << "  (" << cuboids.size() << " cuboids)" << std::endl;
+
   /// === Step 6: Prepare Lattice ===
   prepareLattice(myCase);
 
   /// === Step 7: Definition of Initial, Boundary Values, and Fields ===
-  setInitialValues(myCase);
+  // setInitialValues(myCase);
 
   /// === Step 8: Simulate ===
-  simulate(myCase);
-
+  // simulate(myCase);
 }
