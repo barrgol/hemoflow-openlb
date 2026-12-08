@@ -53,6 +53,29 @@ struct BOUZIDI_ENABLED : public descriptors::TYPED_FIELD_BASE<bool,1> { };
 }
 
 Mesh<MyCase::value_t,MyCase::d> createMesh(MyCase::ParametersD& parameters) {
+  // =========================================================================================================================
+  // |Comment out the return statement and uncomment block below to allow verbose output of STLReader. Might be useful later.|
+  // =========================================================================================================================
+  // using T = MyCase::value_t;
+  // std::shared_ptr<STLreader<T>> stlI(new STLreader<T>(
+  //   parameters.get<parameters::STL_PATH>(),
+  //   parameters.get<parameters::PHYS_DELTA_X>(),
+  //   parameters.get<parameters::STL_SCALING>(),
+  //   parameters.get<parameters::STL_RAY_MODE>(),
+  //   true)
+  // );
+  // IndicatorLayer3D<T> extendedDomain(*stlI, parameters.get<parameters::MESH_PADDING>() * parameters.get<parameters::PHYS_DELTA_X>());
+  // Mesh<MyCase::value_t, MyCase::d> mesh(extendedDomain,
+  //           parameters.get<parameters::PHYS_DELTA_X>(),
+  //           singleton::mpi().getSize() * parameters.get<parameters::DECOMPOSITION_MULTIPLIER>(),
+  //           parameters.get<parameters::DECOMPOSITION_STRATEGY>());
+  // mesh.addIndicator(parameters.get<parameters::STL_PATH>(), stlI);
+  // mesh.setOverlap(parameters.get<parameters::OVERLAP>());
+  // return mesh;
+
+  // ===========================================================
+  // |Constructs mesh from and .stl file using STLReader class.|
+  // ===========================================================
   return Mesh<MyCase::value_t,MyCase::d>::fromSTL(parameters);
 }
 
@@ -70,39 +93,71 @@ void prepareGeometry(MyCase& myCase)
   auto stlI = myCase.getMesh().getIndicator(parameters.get<parameters::STL_PATH>());
   IndicatorLayer3D<T> indicator(*stlI, dx);
 
+  // Set material number=2 for the vessel walls along and inside the STL layer.
   geometry.rename(0,2, indicator);
+
+  // Set material number=1 for the fluid nodes inside the STL layer (swaps the wall nodes from previous step).
   geometry.rename(2,1, *stlI);
 
+  // Clean cells outside the vessel geometry. Set material number=0 for all cells without a fluid neighbour.
+  geometry.clean();
+  
+  /**
+   * TODO: The following part sets the material numbers for inlets and outlets (10,11,..,18).
+   * Center coordinates and radii were "mapped" using the old data from the openings' input file (.npz)
+   * created by the Python preprocessor. In the future, this part should be ported to C++ pipeline as well.
+   */
+
+  // Set material number=10 for the SVC.
+  IndicatorCircle3D<T> inlet10 ( 0.44062961, 0.41692511, 0.02610915, 0., 0., 1., 0.00802518 );
+  IndicatorCylinder3D<T> layerInflow10( inlet10, 2.*dx );
+  geometry.rename( 2,10,1,layerInflow10 );
+  
+  // Set material number=11 for the IVC.
+  IndicatorCircle3D<T> inlet11 ( 0.42362352, 0.46740491, -0.15499445, 0., 0., -1., 0.00883738 );
+  IndicatorCylinder3D<T> layerInflow11( inlet11, 2.*dx );
+  geometry.rename( 2,11,1,layerInflow11 );
+
+  // Set material number=12 for the RHV.
+  IndicatorCircle3D<T> inlet12 ( 0.39536950, 0.48401593, -0.13839307, 0., 1., 0., 0.00646889 );
+  IndicatorCylinder3D<T> layerInflow12( inlet12, 2.*dx );
+  geometry.rename( 2,12,1,layerInflow12 );
+
+  // Set material number=13 for the MHV.
+  IndicatorCircle3D<T> inlet13 ( 0.40934626, 0.41847012, -0.15499445, 0., 0., -1., 0.00606169 );
+  IndicatorCylinder3D<T> layerInflow13( inlet13, 2.*dx );
+  geometry.rename( 2,13,1,layerInflow13 );
+
+  // Set material number=14 for the LHV.
+  IndicatorCircle3D<T> inlet14 ( 0.48522733, 0.40030188, -0.14280278, 1., 0., 0., 0.00578831 );
+  IndicatorCylinder3D<T> layerInflow14( inlet14, 2.*dx );
+  geometry.rename( 2,14,1,layerInflow14 );
+
+  //Set material number=15 for the RPA.
+  IndicatorCircle3D<T> outlet15 ( 0.40120171, 0.48401593, -0.07084746, 0., 1., 0., 0.01618819 );
+  IndicatorCylinder3D<T> layerOutflow15( outlet15, 2.*dx );
+  geometry.rename( 2,15,1,layerOutflow15 );
+
+  // Set material number=16 for the LPA.
+  IndicatorCircle3D<T> outlet16 ( 0.48522733, 0.44727834, -0.01002023, 1., 0., 0., 0.00593106 );
+  IndicatorCylinder3D<T> layerOutflow16( outlet16, 2.*dx );
+  geometry.rename( 2,16,1,layerOutflow16 );
+
+  // Set material number=17 for the RPA side branch (V).
+  IndicatorCircle3D<T> outlet17 ( 0.41793522, 0.45597506, 0.02610915, 0., 0., 1., 0.00318747 );
+  IndicatorCylinder3D<T> layerOutflow17( outlet17, 2.*dx );
+  geometry.rename( 2,17,1,layerOutflow17 );
+
+  // Set material number=18 for the RPA side branch (P).
+  IndicatorCircle3D<T> outlet18 ( 0.38284046, 0.44126746, 0.01993651, -1., 0., 0., 0.00321844 );
+  IndicatorCylinder3D<T> layerOutflow18( outlet18, 2.*dx );
+  geometry.rename( 2,18,1,layerOutflow18 );
+    
+  // Removes all not needed boundary voxels outside the surface.
   geometry.clean();
 
-  /**
-  Set material number=3 for the inlet.
-  TODO: Replace manually-passed coordinates with values calculated by the preprocessor.
-  */
-  // IndicatorCircle3D<T> inflow(  0.218125,0.249987,0.0234818, 0., 1.,0., 0.0112342 );
-  // IndicatorCylinder3D<T> layerInflow( inflow, 2.* dx);
-  // geometry.rename( 2,3,1,layerInflow );
-
-  /**
-  Set material number=4 for the 1st outlet.
-  TODO: Replace manually-passed coordinates with values calculated by the preprocessor.
-  */
-  // IndicatorCircle3D<T> outflow0( 0.2053696,0.0900099,0.0346537, 0.,-1.,0., 0.0054686 );
-  // IndicatorCylinder3D<T> layerOutflow0( outflow0, 2.*dx );
-  // geometry.rename( 2,4,1,layerOutflow0 );
-
-  /**
-  Set material number=5 for the 2nd outlet.
-  TODO: Replace manually-passed coordinates with values calculated by the preprocessor.
-  */
-  // IndicatorCircle3D<T> outflow1( 0.2388403,0.0900099,0.0343228, 0.,-1.,0., 0.0058006 );
-  // IndicatorCylinder3D<T> layerOutflow1( outflow1, 2.*dx );
-  // geometry.rename( 2,5,1,layerOutflow1 );
-
-  // Removes all not needed boundary voxels outside the surface
-  geometry.clean();
-  // Removes all not needed boundary voxels inside the surface
-  geometry.innerClean( 3 );
+  // Removes all not needed boundary voxels inside the surface (10 is the 'minimum' boundary material).
+  geometry.innerClean( 10 );
   geometry.checkForErrors();
 
   geometry.print();
@@ -251,11 +306,13 @@ void getResults(MyCase& myCase, SuperVtuSurfaceWriter<MyCase::value_t>& vtuWrite
   if ( iT==0 ) {
     SuperVTMwriter3D<T> vtmWriter("aorta3d");
     // Writes the geometry, cuboid no. and rank no. as vti file for visualization
-
     SuperLatticeCuboid3D<T, DESCRIPTOR> cuboid( lattice );
     SuperLatticeRank3D<T, DESCRIPTOR> rank( lattice );
+    SuperGeometryF3D<T> materials( geometry );
+
     vtmWriter.write( cuboid );
     vtmWriter.write( rank );
+    vtmWriter.write( materials );
 
     vtmWriter.createMasterFile();
     vtuWriter.createMasterFile();
@@ -265,7 +322,7 @@ void getResults(MyCase& myCase, SuperVtuSurfaceWriter<MyCase::value_t>& vtuWrite
   if ( iT%vtkIter==0 ) {
     lattice.setProcessingContext(ProcessingContext::Evaluation);
     lattice.scheduleBackgroundOutputVTK([&,iT](auto task) {
-      SuperVTMwriter3D<T> vtmWriter("aorta3d");
+      SuperVTMwriter3D<T> vtmWriter("hemoflow");
       SuperLatticePhysVelocity3D velocity(lattice, converter);
       SuperLatticePhysPressure3D pressure(lattice, converter);
       vtmWriter.addFunctor(velocity);
@@ -382,14 +439,11 @@ int main( int argc, char* argv[] )
      * =============================
      * |Meshing-related parameters.|
      * =============================
-     * NOTE: OpenLB *really* does want to handle voxelization step itself, so we have to try to make it work.
-     * 
-     * TODO: Verify this works by looking at grid dimensions and possibly comparing voxelized values with an external script.
      */
     using namespace olb::parameters;
-    myCaseParameters.set<STL_PATH>("data/fontan_mesh_open_clipped.stl");
+    myCaseParameters.set<STL_PATH>("data/fontan_mesh_capped.stl");
     myCaseParameters.set<STL_SCALING>(0.001);                 // 0.001 means STL is "defined" in milimeters. Can be checked by opening .stl in Paraview and looking at value bounds. 
-    myCaseParameters.set<STL_RAY_MODE>(RayMode::Robust);      // RayMode::Roubst = 2. Slower but more stable option, recommended for complex geometries. 
+    myCaseParameters.set<STL_RAY_MODE>(RayMode::Robust);      // RayMode::Robust = 2. Slower but more stable option, recommended for complex geometries. 
     myCaseParameters.set<DECOMPOSITION_STRATEGY>("volume");
     myCaseParameters.set<DECOMPOSITION_MULTIPLIER>(3);
 
@@ -439,6 +493,19 @@ int main( int argc, char* argv[] )
 
   /// === Step 6: Prepare Lattice ===
   prepareLattice(myCase);
+
+  // Writes the geometry, cuboid no. and rank no. as vti file for visualization
+  using T = MyCase::value_t;
+
+  auto& geometry = myCase.getGeometry();
+
+  SuperVTMwriter3D<T> vtmWriter("hemoflow");
+
+  SuperGeometryF3D<T> materials( geometry );
+  vtmWriter.write( materials );
+  vtmWriter.createMasterFile();
+
+  std::cout << "Finished writing out the geometry." << std::endl;
 
   /// === Step 7: Definition of Initial, Boundary Values, and Fields ===
   // setInitialValues(myCase);
