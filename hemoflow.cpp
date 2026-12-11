@@ -36,6 +36,7 @@
  */
 
 #include <olb.h>
+#include "flowrateF.h"
 
 using namespace olb;
 using namespace olb::names;
@@ -134,7 +135,8 @@ void prepareGeometry(MyCase& myCase)
   geometry.rename( 2,14,1,layerInflow14 );
 
   //Set material number=15 for the RPA.
-  IndicatorCircle3D<T> outlet15 ( 0.40120171, 0.48401593, -0.07084746, 0., 1., 0., 0.01618819 );
+  /** NOTE: +dx to fix the small issue related to "coordinate mapping". */
+  IndicatorCircle3D<T> outlet15 ( 0.40120171, 0.48401593 + dx, -0.07084746, 0., 1., 0., 0.01618819 );
   IndicatorCylinder3D<T> layerOutflow15( outlet15, 2.*dx );
   geometry.rename( 2,15,1,layerOutflow15 );
 
@@ -172,8 +174,12 @@ void prepareLattice(MyCase& myCase)
 
   using T = MyCase::value_t;
   using DESCRIPTOR = MyCase::descriptor_t_of<NavierStokes>;
+  // using BulkDynamics = GuoZhaoBGKdynamics<T,DESCRIPTOR>;
   using BulkDynamics = SmagorinskyBGKdynamics<T,DESCRIPTOR>;
 
+  // ======================================================================
+  // | Read input parameters and set up scale factors with UnitConverter. |
+  // ======================================================================
   auto& geometry = myCase.getGeometry();
   auto& parameters = myCase.getParameters();
 
@@ -207,27 +213,26 @@ void prepareLattice(MyCase& myCase)
 
   auto stlI = myCase.getMesh().getIndicator(parameters.get<parameters::STL_PATH>());
 
-  // material=1 --> bulk dynamics
+  // ===============================================================================
+  // | Define simulation dynamics for each material number (type of lattice node). |
+  // ===============================================================================
+  const std::vector<int> inlets = { 10, 11, 12, 13, 14 };
+  const std::vector<int> outlets = { 15, 16, 17, 18 };
+
+  // Fluid nodes    | (material=1)               -->  regular BulkDynamics
   dynamics::set<BulkDynamics>(lattice, geometry.getMaterialIndicator({1}));
 
-  if (parameters.get<parameters::BOUZIDI_ENABLED>()) {
-    // material=2 --> no dynamics + bouzidi zero velocity
-    setBouzidiBoundary<T,DESCRIPTOR>(lattice, geometry, 2, *stlI);
-    // material=3 --> no dynamics + bouzidi velocity (inflow)
-    setBouzidiBoundary<T,DESCRIPTOR,BouzidiVelocityPostProcessor>(lattice, geometry, 3, *stlI);
-  }
-  else {
-    // material=2 --> bounceBack dynamics
-    boundary::set<boundary::BounceBack>(lattice, geometry, 2);
-    // material=3 --> bulk dynamics + velocity (inflow)
-    dynamics::set<BulkDynamics>(lattice, geometry.getMaterialIndicator(3));
-    boundary::set<boundary::InterpolatedVelocity>(lattice, geometry, 3);
-  }
+  // Vessel walls   | (material=2)               -->  no dynamics (implicit, default option) + bounce-back rule
+  boundary::set<boundary::BounceBack>(lattice, geometry, 2);
 
-  // material=4,5 --> bulk dynamics + pressure (outflow)
-  dynamics::set<BulkDynamics>(lattice, geometry.getMaterialIndicator({4, 5}));
-  boundary::set<boundary::InterpolatedPressure>(lattice, geometry, 4);
-  boundary::set<boundary::InterpolatedPressure>(lattice, geometry, 5);
+  // Inlets         | (material=10,11,12,13,14)  -->  regular BulkDynamics + inflow velocity
+  dynamics::set<BulkDynamics>(lattice, geometry.getMaterialIndicator(std::vector<int>(inlets)));
+  for (const auto& inlet : inlets) boundary::set<boundary::InterpolatedVelocity>(lattice, geometry, inlet); 
+
+  // NOTE: Zou-He could be used instead of InterpolatedPressure (?)
+  // Outlets        | (material=15,16,17,18)     -->  regular BulkDynamics + constant pressure profile
+  dynamics::set<BulkDynamics>(lattice, geometry.getMaterialIndicator(std::vector<int>(outlets)));
+  for (const auto& outlet : outlets) boundary::set<boundary::InterpolatedPressure>(lattice, geometry, outlet);
 
   clout << "Prepare Lattice ... OK" << std::endl;
 
@@ -239,48 +244,82 @@ void setInitialValues(MyCase& myCase) {
   using T = MyCase::value_t;
 
   auto& lattice = myCase.getLattice(NavierStokes{});
-
   const T omega = lattice.getUnitConverter().getLatticeRelaxationFrequency();
-
   lattice.setParameter<descriptors::OMEGA>(omega);
-  lattice.setParameter<collision::LES::SMAGORINSKY>(T(0.1));
-  // Lattice initialize
+  lattice.setParameter<collision::LES::SMAGORINSKY>(T(0.14));
+
   lattice.initialize();
 }
 
-// Generates a slowly increasing sinuidal inflow
 void setBoundaryValues(MyCase& myCase, std::size_t iT)
 {
   using T = MyCase::value_t;
   auto& lattice = myCase.getLattice(NavierStokes{});
-  auto& parameters = myCase.getParameters();
   auto& geometry = myCase.getGeometry();
 
-  // No of time steps for smooth start-up
-  std::size_t iTperiod = lattice.getUnitConverter().getLatticeTime( 0.5 );
-  std::size_t iTupdate = 50;
+  const T physTime = lattice.getUnitConverter().getPhysTime( iT );
+  const T PI = 3.14159265358979323846;
 
-  if ( iT%iTupdate == 0 ) {
-    // Smooth start curve, sinus
-    SinusStartScale<T,std::size_t> nSinusStartScale( iTperiod, lattice.getUnitConverter().getCharLatticeVelocity() );
+  T Q, R, A, averageVelocity;
 
-    // Creates and sets the Poiseuille inflow profile using functors
-    std::size_t iTvec[1]= {iT};
-    T maxVelocity[1]= {T()};
-    nSinusStartScale( maxVelocity,iTvec );
-    CirclePoiseuille3D<T> velocity( geometry,3,maxVelocity[0], T() );
+  /**
+   * NOTE: Originally, R in the OpeningHandler is expressed with lattice units, since it's read as orData[i] / C_l.
+   * Then, at this step, it's converted back to SI units with R*C_l.
+   * But this radius is different from the "elongated" radius - it's the radius inside the vessel.
+   * Shouldn't we divide flow by the elongated inlet area instead?
+  */
 
-    if (parameters.get<parameters::BOUZIDI_ENABLED>()) {
-      setBouzidiVelocity(lattice, geometry, 3, velocity);
-      lattice.setProcessingContext<Array<descriptors::BOUZIDI_VELOCITY>>(
-        ProcessingContext::Simulation);
-    }
-    else {
-      momenta::setVelocity(lattice, geometry.getMaterialIndicator(3), velocity);
-      lattice.setProcessingContext<Array<momenta::FixedVelocityMomentumGeneric::VELOCITY>>(
-        ProcessingContext::Simulation);
-    }
-  }
+  // Set flow-rate-scaled rotated Poiseuille flow for SVC
+  Q = flowprofiles::SVC_1_unsteady((double) physTime);
+  R = 0.006929998745321377;
+  A = std::pow(R, 2) * PI;
+  averageVelocity = Q / A;
+
+  // CirclePoiseuille3D<T> velocitySVC(true, 0.44062961, 0.41692511, 0.02610915, -0.2392764, 0.44391469, -0.86353144, R, charLatticeVelocity, averageVelocity);
+  CirclePoiseuille3D<T> velocitySVC( geometry, 10, 2*averageVelocity, T() );
+  momenta::setVelocity(lattice, geometry.getMaterialIndicator(10), velocitySVC);
+
+  // Set flow-rate-scaled rotated Poiseuille flow for IVC
+  Q = flowprofiles::IVC_1_unsteady((double) physTime);
+  R = 0.008810050893595876;
+  A = std::pow(R, 2) * PI;
+  averageVelocity = Q / A;
+
+  // CirclePoiseuille3D<T> velocityIVC(true, 0.42362352, 0.46740491, -0.15499445, 0.07633877, 0.01862666, 0.99690794, R, charLatticeVelocity, averageVelocity);
+  CirclePoiseuille3D<T> velocityIVC( geometry, 11, 2*averageVelocity, T() );
+  momenta::setVelocity(lattice, geometry.getMaterialIndicator(11), velocityIVC);
+
+  // Set flow-rate-scaled rotated Poiseuille flow for RHV
+  Q = flowprofiles::HV_1_unsteady((double) physTime);
+  R = 0.003914263189380909;
+  A = std::pow(R, 2) * PI;
+  averageVelocity = Q / A;
+
+  // CirclePoiseuille3D<T> velocityRHV(true, 0.39536950, 0.48401593, -0.13839307, 0.67050573, -0.60509054, 0.42928721, R, charLatticeVelocity, averageVelocity);
+  CirclePoiseuille3D<T> velocityRHV( geometry, 12, 2*averageVelocity, T() );
+  momenta::setVelocity(lattice, geometry.getMaterialIndicator(12), velocityRHV);
+
+  // Set flow-rate-scaled rotated Poiseuille flow for MHV
+  Q = flowprofiles::HV_2_unsteady((double) physTime);
+  R = 0.004207117002141466;
+  A = std::pow(R, 2) * PI;
+  averageVelocity = Q / A;
+
+  // CirclePoiseuille3D<T> velocityMHV(true, 0.40934626, 0.41847012, -0.15499445, 0.43862071, 0.57088253, 0.69404972, R, charLatticeVelocity, averageVelocity);
+  CirclePoiseuille3D<T> velocityMHV( geometry, 13, 2*averageVelocity, T() );
+  momenta::setVelocity(lattice, geometry.getMaterialIndicator(13), velocityMHV);
+
+  // Set flow-rate-scaled rotated Poiseuille flow for LHV
+  Q = flowprofiles::HV_3_unsteady((double) physTime);
+  R = 0.0037046784124407095;
+  A = std::pow(R, 2) * PI;
+  averageVelocity = Q / A;
+
+  // CirclePoiseuille3D<T> velocityLHV(true, 0.48522733, 0.40030188, -0.14280278, -0.6400273, 0.65732534, 0.39785481, R, charLatticeVelocity, averageVelocity);
+  CirclePoiseuille3D<T> velocityLHV( geometry, 14, 2*averageVelocity, T() );
+  momenta::setVelocity(lattice, geometry.getMaterialIndicator(14), velocityLHV);
+
+  lattice.setProcessingContext(ProcessingContext::Simulation);
 }
 
 // Computes flux at inflow and outflow
@@ -294,17 +333,18 @@ void getResults(MyCase& myCase, SuperVtuSurfaceWriter<MyCase::value_t>& vtuWrite
   using DESCRIPTOR = MyCase::descriptor_t_of<NavierStokes>;
 
   const T physDeltaX = converter.getPhysDeltaX();
-  const bool bouzidiOn = parameters.get<parameters::BOUZIDI_ENABLED>();
+  // const bool bouzidiOn = parameters.get<parameters::BOUZIDI_ENABLED>();
 
   auto stlI = myCase.getMesh().getSTL(parameters.get<parameters::STL_PATH>());
 
   OstreamManager clout( std::cout,"getResults" );
 
-  const std::size_t vtkIter  = converter.getLatticeTime( .1 );
-  const std::size_t statIter = converter.getLatticeTime( .1 );
+  const std::size_t vtkIter  = converter.getLatticeTime( .02 );
+  const std::size_t statIter = converter.getLatticeTime( .05 );
 
   if ( iT==0 ) {
-    SuperVTMwriter3D<T> vtmWriter("aorta3d");
+    SuperVTMwriter3D<T> vtmWriter("hemoflow");
+
     // Writes the geometry, cuboid no. and rank no. as vti file for visualization
     SuperLatticeCuboid3D<T, DESCRIPTOR> cuboid( lattice );
     SuperLatticeRank3D<T, DESCRIPTOR> rank( lattice );
@@ -356,40 +396,58 @@ void getResults(MyCase& myCase, SuperVtuSurfaceWriter<MyCase::value_t>& vtuWrite
     lattice.getStatistics().print( iT, converter.getPhysTime( iT ) );
 
     // Flux at the inflow and outflow region
-    std::vector<int> materials = { 1, 3, 4, 5 };
+    std::vector<int> materials = { 1, 10, 11, 12, 13, 14, 15, 16, 17, 18 };
 
-    IndicatorCircle3D<T> inflow(  0.218125,0.249987-2.*physDeltaX,0.0234818, 0., -1.,0., 0.0112342+2*physDeltaX );
-    SuperPlaneIntegralFluxVelocity3D<T> vFluxInflow( lattice, converter, geometry, inflow, materials, BlockDataReductionMode::Discrete );
-    vFluxInflow.print( "inflow","ml/s" );
-    SuperPlaneIntegralFluxPressure3D<T> pFluxInflow( lattice, converter, geometry, inflow, materials, BlockDataReductionMode::Discrete );
-    pFluxInflow.print( "inflow","N","mmHg" );
+    IndicatorCircle3D<T> inlet10 ( 0.44062961, 0.41692511, 0.02610915 - 2*physDeltaX, 0., 0., 1., 0.00802518 + 2*physDeltaX);
+    SuperPlaneIntegralFluxVelocity3D<T> vFluxInflow10( lattice, converter, geometry, inlet10, materials, BlockDataReductionMode::Discrete );
+    vFluxInflow10.print( "(#10) SVC inflow","ml/s" );
+    
+    IndicatorCircle3D<T> inlet11 ( 0.42362352, 0.46740491, -0.15499445 + 2*physDeltaX, 0., 0., -1., 0.00883738 + 2*physDeltaX);
+    SuperPlaneIntegralFluxVelocity3D<T> vFluxInflow11( lattice, converter, geometry, inlet11, materials, BlockDataReductionMode::Discrete );
+    vFluxInflow11.print( "(#11) IVC inflow","ml/s" );
 
-    IndicatorCircle3D<T> outflow0( 0.2053696,0.0900099+2.*physDeltaX,0.0346537, 0.,1.,0., 0.0054686+2*physDeltaX );
-    SuperPlaneIntegralFluxVelocity3D<T> vFluxOutflow0( lattice, converter, geometry, outflow0, materials, BlockDataReductionMode::Discrete );
-    vFluxOutflow0.print( "outflow0","ml/s" );
-    SuperPlaneIntegralFluxPressure3D<T> pFluxOutflow0( lattice, converter, geometry, outflow0, materials, BlockDataReductionMode::Discrete );
-    pFluxOutflow0.print( "outflow0","N","mmHg" );
+    IndicatorCircle3D<T> inlet12 ( 0.39536950, 0.48401593 - 2*physDeltaX, -0.13839307, 0., 1., 0., 0.00646889 + 2*physDeltaX);
+    SuperPlaneIntegralFluxVelocity3D<T> vFluxInflow12( lattice, converter, geometry, inlet12, materials, BlockDataReductionMode::Discrete );
+    vFluxInflow12.print( "(#12) RHV inflow","ml/s" );
 
-    IndicatorCircle3D<T> outflow1( 0.2388403,0.0900099+2.*physDeltaX,0.0343228, 0.,1.,0., 0.0058006+2*physDeltaX );
-    SuperPlaneIntegralFluxVelocity3D<T> vFluxOutflow1( lattice, converter, geometry, outflow1, materials, BlockDataReductionMode::Discrete );
-    vFluxOutflow1.print( "outflow1","ml/s" );
-    SuperPlaneIntegralFluxPressure3D<T> pFluxOutflow1( lattice, converter, geometry, outflow1, materials, BlockDataReductionMode::Discrete );
-    pFluxOutflow1.print( "outflow1","N","mmHg" );
+    IndicatorCircle3D<T> inlet13 ( 0.40934626, 0.41847012, -0.15499445 + 2*physDeltaX, 0., 0., -1., 0.00606169 + 2*physDeltaX );
+    SuperPlaneIntegralFluxVelocity3D<T> vFluxInflow13( lattice, converter, geometry, inlet13, materials, BlockDataReductionMode::Discrete );
+    vFluxInflow13.print( "(#13) MHV inflow","ml/s" );
 
-    if ( bouzidiOn ) {
-      SuperLatticeYplus3D<T, DESCRIPTOR> yPlus( lattice, converter, geometry, *stlI, 3 );
-      SuperMax3D<T> yPlusMaxF( yPlus, geometry, 1 );
-      int input[4]= {};
-      T yPlusMax[1];
-      yPlusMaxF( yPlusMax,input );
-      clout << "yPlusMax=" << yPlusMax[0] << std::endl;
-    }
+    IndicatorCircle3D<T> inlet14 ( 0.48522733 - 2*physDeltaX, 0.40030188, -0.14280278, 1., 0., 0., 0.00578831 + 2*physDeltaX );
+    SuperPlaneIntegralFluxVelocity3D<T> vFluxInflow14( lattice, converter, geometry, inlet14, materials, BlockDataReductionMode::Discrete );
+    vFluxInflow14.print( "(#14) LHV inflow","ml/s" );
+
+    IndicatorCircle3D<T> outlet15 ( 0.40120171, 0.48401593 - 2*physDeltaX, -0.07084746, 0., 1., 0., 0.01618819 + 2*physDeltaX );
+    SuperPlaneIntegralFluxVelocity3D<T> vFluxOutflow15( lattice, converter, geometry, outlet15, materials, BlockDataReductionMode::Discrete );
+    vFluxOutflow15.print( "(#15) RPA outflow","ml/s" );
+
+    IndicatorCircle3D<T> outlet16 ( 0.48522733 - 2*physDeltaX, 0.44727834, -0.01002023, 1., 0., 0., 0.00593106 + 2*physDeltaX );
+    SuperPlaneIntegralFluxVelocity3D<T> vFluxOutflow16( lattice, converter, geometry, outlet16, materials, BlockDataReductionMode::Discrete );
+    vFluxOutflow16.print( "(#16) LPA outflow","ml/s" );
+
+    IndicatorCircle3D<T> outlet17 ( 0.41793522, 0.45597506, 0.02610915 - 2*physDeltaX, 0., 0., 1., 0.00318747 + 2*physDeltaX );
+    SuperPlaneIntegralFluxVelocity3D<T> vFluxOutflow17( lattice, converter, geometry, outlet17, materials, BlockDataReductionMode::Discrete );
+    vFluxOutflow17.print( "(#17) RPA side branch (V) outflow","ml/s" );
+
+    IndicatorCircle3D<T> outlet18 ( 0.38284046 + 2*physDeltaX, 0.44126746, 0.01993651, -1., 0., 0., 0.00321844 + 2*physDeltaX );
+    SuperPlaneIntegralFluxVelocity3D<T> vFluxOutflow18( lattice, converter, geometry, outlet18, materials, BlockDataReductionMode::Discrete );
+    vFluxOutflow18.print( "(#18) RPA side branch (P) outflow","ml/s" );
+
+    // if ( bouzidiOn ) {
+    //   SuperLatticeYplus3D<T, DESCRIPTOR> yPlus( lattice, converter, geometry, *stlI, 3 );
+    //   SuperMax3D<T> yPlusMaxF( yPlus, geometry, 1 );
+    //   int input[4]= {};
+    //   T yPlusMax[1];
+    //   yPlusMaxF( yPlusMax,input );
+    //   clout << "yPlusMax=" << yPlusMax[0] << std::endl;
+    // }
   }
 
-  if ( lattice.getStatistics().getMaxU() > 0.3 ) {
-    clout << "PROBLEM uMax=" << lattice.getStatistics().getMaxU() << std::endl;
-    std::exit(0);
-  }
+  // if ( lattice.getStatistics().getMaxU() > 0.3 ) {
+  //   clout << "PROBLEM uMax=" << lattice.getStatistics().getMaxU() << std::endl;
+  //   std::exit(0);
+  // }
 }
 
 void simulate(MyCase& myCase) {
@@ -470,7 +528,7 @@ int main( int argc, char* argv[] )
     myCaseParameters.set<LATTICE_CHAR_VELOCITY>(0.05);            // previously U_AVG_LB passed through config.xml
     myCaseParameters.set<REYNOLDS             >(600);             // Reynolds' number on the inlet, previously Re passed through config.xml
 
-    myCaseParameters.set<MAX_PHYS_T           >(1.4);             // Max. simulation time in [s]
+    myCaseParameters.set<MAX_PHYS_T           >(0.7);             // Max. simulation time in [s]
     
     // Leftover from template example, left for now but possibly could be deleted later.
     myCaseParameters.set<BOUZIDI_ENABLED    >(true);
@@ -494,22 +552,9 @@ int main( int argc, char* argv[] )
   /// === Step 6: Prepare Lattice ===
   prepareLattice(myCase);
 
-  // Writes the geometry, cuboid no. and rank no. as vti file for visualization
-  using T = MyCase::value_t;
-
-  auto& geometry = myCase.getGeometry();
-
-  SuperVTMwriter3D<T> vtmWriter("hemoflow");
-
-  SuperGeometryF3D<T> materials( geometry );
-  vtmWriter.write( materials );
-  vtmWriter.createMasterFile();
-
-  std::cout << "Finished writing out the geometry." << std::endl;
-
   /// === Step 7: Definition of Initial, Boundary Values, and Fields ===
-  // setInitialValues(myCase);
+  setInitialValues(myCase);
 
   /// === Step 8: Simulate ===
-  // simulate(myCase);
+  simulate(myCase);
 }
