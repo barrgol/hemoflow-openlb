@@ -4,6 +4,78 @@ The fork is based on the [hemoflow](https://github.com/gzavo/hemoflow) project -
 
 Initial starting point for refactoring has been tagged as [start-point-for-openlb-port-2026-11](https://github.com/barrgol/hemoflow-openlb/releases/tag/start-point-for-openlb-port-2026-11) (commit hash *`4d5fdf0bf7070aab0b6e0abde5e41927218a3984`*).
 
+## How to use it?
+
+**[WIP]**: This section is a work-in-progress and will be expanded in the future.
+
+### Setting up the project
+
+#### 1. Clone and initialize OpenLB submodule
+
+`hemoflow-openlb` uses [OpenLB 1.9.0](https://gitlab.com/openlb/release/-/tree/1.9.0) as a git submodule. Cloning projects that use git submodules by default results in an empty submodule folder, without any of the actual files.
+
+To clone the repository **and** fetch the submodule contents run:
+
+```
+git clone --recurse-submodules https://github.com/barrgol/hemoflow-openlb.git
+```
+
+or equivalent, split into two commands:
+
+```
+git clone https://github.com/barrgol/hemoflow-openlb.git
+git submodule update --init
+```
+
+#### 2. Check submodule version
+
+The OpenLB submodule should contain version 1.9.0 independently of what's the current most-recent OpenLB release. Run:
+
+```
+cd hemoflow-openlb/
+git submodule status
+```
+
+and verify that the output is equal to:
+
+```
+145cd54810b468f4b6fd3ed86b10644264841578 openlb (1.9.0)
+```
+
+which is the commit hash of OpenLB release 1.9.0.
+
+#### 3. Compile OpenLB
+
+OpenLB uses a combination of Makefiles as its build system. Build configuration settings are defined by `openlb/config.mk`. The default configuration should only require `g++` with support for the C++20 standard. 
+
+Building the library is as simple as:
+
+```
+cd openlb/
+make clean && make
+```
+
+#### 4. Compile and run the main program
+
+Go back to the root directory and compile the main program:
+
+```
+cd ../
+make clean && make
+```
+
+Then run the executable:
+
+```
+./hemoflow
+```
+
+### Dependencies
+
+- (*) **NVIDIA CUDA 12**: release 12.4.x or newer, but no later than 12.9.x
+
+(*) OpenLB developers claim that version 1.9.0 supports CUDA 12.4+, but our local test runs with CUDA 13.3 failed, seemingly due to a change in CUDA's header structure introduced with CUDA 13. Local test runs were confirmed to work with CUDA 12.9.
+
 ## Project Requirements: OpenLB port
 
 The following section summarizes existing `hemoflow` features at the initial stage of the Palabos-to-OpenLB refactoring (see previous section for commit details). This feature list serves to ensure full compatibility of current Palabos-based implementation with the future OpenLB-based port as well as a helper guideline throughout the development process.
@@ -121,47 +193,6 @@ The list utilizes the [MoSCoW method](https://en.wikipedia.org/wiki/MoSCoW_metho
 - [ ] The program could support logic for geometries with implanted **medical stent (flow diverter)**
 
 - [ ] The program could support logic for **porous vessel walls**, including input porosity data
-
-## How to use it?
-
-### Setting up the project
-
-**[WIP]**: This section is a work-in-progress and will be expanded in the future. At the time of writing, none of the actual simulation logic is implemented yet.
-
-`hemoflow-openlb` uses [OpenLB 1.9.0](https://gitlab.com/openlb/release/-/tree/1.9.0) as a git submodule. Cloning projects that use git submodules by default results in an empty submodule folder, without any of the actual files.
-
-To clone the repository **and** fetch the submodule contents run:
-
-```
-git clone --recurse-submodules https://github.com/barrgol/hemoflow-openlb.git
-```
-
-or equivalent, split into two commands:
-
-```
-git clone https://github.com/barrgol/hemoflow-openlb.git
-git submodule update --init
-```
-
-The OpenLB submodule should contain version 1.9.0 independently of what's the current most-recent OpenLB release. Run:
-
-```
-git submodule status
-```
-
-and verify that the output is equal to:
-
-```
-145cd54810b468f4b6fd3ed86b10644264841578 openlb (1.9.0)
-```
-
-which is the commit hash of OpenLB release 1.9.0.
-
-### Dependencies
-
-- (*) **NVIDIA CUDA 12**: release 12.4.x or newer, but no later than 12.9.x
-
-(*) OpenLB developers claim that version 1.9.0 supports CUDA 12.4+, but our local test runs with CUDA 13.3 failed, seemingly due to a change in CUDA's header structure introduced with CUDA 13. Local test runs were confirmed to work with CUDA 12.9.
 
 ## Known issues (before porting to OpenLB)
 
